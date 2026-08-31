@@ -24,6 +24,7 @@ import { TSyncFilter } from '../../common/sync'
 import { KIND_DESCRIPTION_MAP } from '../constants'
 import { ConfigRepository } from '../repositories/config.repository'
 import { TSendToRenderer } from '../types'
+import { NegentropyServerService, parseNegentropyMessage } from './negentropy-server.service'
 
 type RelayOptions = {
   /**
@@ -49,6 +50,8 @@ export class RelayService {
   private wss: WebSocketServer | null = null
   private server: FastifyInstance | null = null
   private relay: NostrRelay | null = null
+  /** Serves NIP-77 to clients of both the websocket server and the proxy */
+  private readonly negentropyServer = new NegentropyServerService(this)
 
   private totalEventCountCache: { data: number; updatedAt: number } | null = null
   private eventStatisticsCache: {
@@ -132,12 +135,25 @@ export class RelayService {
       return
     }
 
+    // NIP-77 messages have to be intercepted here because the validator only
+    // knows the four NIP-01 verbs and would reject them with a NOTICE
+    const negentropyMessage = parseNegentropyMessage(data)
+    if (negentropyMessage) {
+      return this.negentropyServer.handleMessage(client, negentropyMessage)
+    }
+
     try {
       const message = await this.validator.validateIncomingMessage(data)
       await this.relay.handleMessage(client, message)
     } catch (error) {
       client.send(JSON.stringify(createOutgoingNoticeMessage((error as Error).message)))
     }
+  }
+
+  /** Cleans up all state a disconnected client left behind */
+  handleDisconnect(client: NostrClient) {
+    this.relay?.handleDisconnect(client)
+    this.negentropyServer.handleDisconnect(client)
   }
 
   getEventRepository() {
@@ -239,7 +255,7 @@ export class RelayService {
       description: 'a nostr relay for desktop',
       name: 'nostr-relay-tray',
       software: 'https://github.com/CodyTseng/nostr-relay-tray',
-      supported_nips: [1, 50],
+      supported_nips: [1, 50, 77],
       version: app.getVersion()
     }
   }
@@ -295,6 +311,8 @@ export class RelayService {
   }
 
   private async stopServer() {
+    // Every negentropy session belongs to a socket that is about to be closed
+    this.negentropyServer.clearSessions()
     if (this.server) {
       await this.server.close()
     }
@@ -320,7 +338,7 @@ export class RelayService {
       })
 
       ws.on('close', () => {
-        relay.handleDisconnect(ws)
+        this.handleDisconnect(ws)
       })
 
       ws.on('error', (error) => {
