@@ -40,6 +40,10 @@ function App(): JSX.Element {
       href: '/data'
     },
     {
+      title: 'Sync',
+      href: '/sync'
+    },
+    {
       title: 'Rules',
       href: '/rules'
     },

@@ -1,6 +1,7 @@
 import cors from '@fastify/cors'
 import {
   Client as NostrClient,
+  Event,
   NostrRelayPlugin,
   createOutgoingNoticeMessage
 } from '@nostr-relay/common'
@@ -19,6 +20,7 @@ import favicon from '../../../resources/favicon.ico?asset'
 import { CONFIG_KEY } from '../../common/config'
 import { DEFAULT_FILTER_LIMIT, DEFAULT_WSS_MAX_PAYLOAD } from '../../common/constants'
 import { TRuleFilter } from '../../common/rule'
+import { TSyncFilter } from '../../common/sync'
 import { KIND_DESCRIPTION_MAP } from '../constants'
 import { ConfigRepository } from '../repositories/config.repository'
 import { TSendToRenderer } from '../types'
@@ -140,6 +142,66 @@ export class RelayService {
 
   getEventRepository() {
     return this.eventRepository
+  }
+
+  /**
+   * Returns the id and created_at of every local event matching the filter, with no limit.
+   * Used to build the negentropy storage vector for a sync job. `eventRepository.find()`
+   * cannot be used here because it caps results at its max limit and decodes whole rows.
+   */
+  async findEventIdsByFilter(filter: TSyncFilter): Promise<{ id: string; created_at: number }[]> {
+    let query = this.kysely.selectFrom('events as e').select(['e.id', 'e.created_at'])
+
+    if (filter.ids?.length) {
+      query = query.where('e.id', 'in', filter.ids)
+    }
+    if (filter.authors?.length) {
+      query = query.where('e.author', 'in', filter.authors)
+    }
+    if (filter.kinds?.length) {
+      query = query.where('e.kind', 'in', filter.kinds)
+    }
+    if (filter.since !== undefined) {
+      query = query.where('e.created_at', '>=', filter.since)
+    }
+    if (filter.until !== undefined) {
+      query = query.where('e.created_at', '<=', filter.until)
+    }
+
+    // Generic tag filters: OR within one tag name, AND across tag names
+    for (const [key, values] of Object.entries(filter)) {
+      if (!key.startsWith('#') || !Array.isArray(values) || values.length === 0) continue
+      const tagName = key[1]
+      const tags = values.map((value) => `${tagName}:${value}`)
+      query = query.where(
+        'e.id',
+        'in',
+        this.kysely.selectFrom('generic_tags as g').select('g.event_id').where('g.tag', 'in', tags)
+      )
+    }
+
+    return await query.execute()
+  }
+
+  /** Loads full events by id, for uploading them to a remote relay */
+  async getEventsByIds(ids: string[]): Promise<Event[]> {
+    if (ids.length === 0) return []
+    return await this.eventRepository.find({ ids, limit: ids.length })
+  }
+
+  /**
+   * Validates and stores an event received from a remote relay.
+   * Returns true if the event was stored.
+   */
+  async saveEvent(rawEvent: RawData): Promise<boolean> {
+    const event = await this.validator.validateEvent(rawEvent)
+    const { isDuplicate } = await this.eventRepository.upsert(event)
+    if (!isDuplicate) {
+      await this.eventRepository.insertToSearch(event)
+      this.totalEventCountCache = null
+      this.eventStatisticsCache = null
+    }
+    return !isDuplicate
   }
 
   register(plugin: NostrRelayPlugin) {

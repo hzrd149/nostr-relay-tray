@@ -27,6 +27,7 @@ import { GuardService } from './services/guard.service'
 import { LogViewerService } from './services/log-viewer.service'
 import { ProxyConnectorService } from './services/proxy-connector.service'
 import { RelayService } from './services/relay.service'
+import { SyncService } from './services/sync.service'
 import { ThemeService } from './services/theme.service'
 import { TSendToRenderer } from './types'
 import { getLocalAddress } from './utils'
@@ -35,6 +36,7 @@ dayjs.extend(duration)
 
 let relay: RelayService
 let proxyConnector: ProxyConnectorService
+let syncService: SyncService
 let tray: Tray | null = null
 let mainWindow: BrowserWindow | null = null
 let ready = false
@@ -87,6 +89,9 @@ app.whenReady().then(async () => {
 
   proxyConnector = new ProxyConnectorService(relay, repositories.config, sendToRenderer)
   await proxyConnector.init()
+
+  syncService = new SyncService(relay, repositories.syncRelay, sendToRenderer)
+  await syncService.init()
   proxyConnector.on('status', () => {
     tray?.setContextMenu(createMenu())
   })
@@ -118,6 +123,10 @@ app.whenReady().then(async () => {
 // Prevent the app from closing when the last window is closed
 app.on('window-all-closed', (event) => {
   event.preventDefault()
+})
+
+app.on('before-quit', () => {
+  syncService?.destroy()
 })
 
 const TRAY_IMAGE_MAP = {

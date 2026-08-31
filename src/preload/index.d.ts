@@ -1,5 +1,6 @@
 import { TProxyConnectionStatus, TTheme } from '@common/constants'
 import { TNewRule, TRule, TRuleFilter, TRuleUpdate } from '@common/rule'
+import { TSyncDirection, TSyncFilter, TSyncJob, TSyncRelay } from '@common/sync'
 import { ElectronAPI } from '@electron-toolkit/preload'
 
 declare global {
@@ -92,6 +93,21 @@ declare global {
       pow: {
         getDifficulty: () => Promise<number>
         setDifficulty: (difficulty: number) => Promise<void>
+      }
+      sync: {
+        onUpdate: (cb: (event: Electron.IpcRendererEvent, job: TSyncJob) => void) => void
+        removeUpdateListener: (
+          cb: (event: Electron.IpcRendererEvent, job: TSyncJob) => void
+        ) => void
+        start: (
+          url: string,
+          direction: TSyncDirection,
+          filter: TSyncFilter
+        ) => Promise<{ success: boolean; error?: string }>
+        cancel: () => Promise<boolean>
+        getCurrentJob: () => Promise<TSyncJob | null>
+        listRelays: () => Promise<TSyncRelay[]>
+        removeRelay: (url: string) => Promise<void>
       }
     }
   }
