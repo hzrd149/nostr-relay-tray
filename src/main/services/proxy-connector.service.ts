@@ -103,6 +103,8 @@ export class ProxyConnectorService extends EventEmitter {
         this.lastActivity = Date.now()
       })
 
+      // Every peer reaching us through the proxy shares this one client, so
+      // they also share a subscription id namespace. Already true for REQ.
       const client: NostrClient = {
         readyState: 1,
         send: (data) => ws.send(data)
@@ -172,6 +174,7 @@ export class ProxyConnectorService extends EventEmitter {
       })
 
       ws.on('close', () => {
+        this.relay.handleDisconnect(client)
         this.proxyWs = null
         this.publicAddress = null
         clearInterval(pingTimer)

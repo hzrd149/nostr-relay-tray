@@ -1,6 +1,7 @@
 import cors from '@fastify/cors'
 import {
   Client as NostrClient,
+  Event,
   NostrRelayPlugin,
   createOutgoingNoticeMessage
 } from '@nostr-relay/common'
@@ -19,9 +20,11 @@ import favicon from '../../../resources/favicon.ico?asset'
 import { CONFIG_KEY } from '../../common/config'
 import { DEFAULT_FILTER_LIMIT, DEFAULT_WSS_MAX_PAYLOAD } from '../../common/constants'
 import { TRuleFilter } from '../../common/rule'
+import { TSyncFilter } from '../../common/sync'
 import { KIND_DESCRIPTION_MAP } from '../constants'
 import { ConfigRepository } from '../repositories/config.repository'
 import { TSendToRenderer } from '../types'
+import { NegentropyServerService, parseNegentropyMessage } from './negentropy-server.service'
 
 type RelayOptions = {
   /**
@@ -47,6 +50,8 @@ export class RelayService {
   private wss: WebSocketServer | null = null
   private server: FastifyInstance | null = null
   private relay: NostrRelay | null = null
+  /** Serves NIP-77 to clients of both the websocket server and the proxy */
+  private readonly negentropyServer = new NegentropyServerService(this)
 
   private totalEventCountCache: { data: number; updatedAt: number } | null = null
   private eventStatisticsCache: {
@@ -130,6 +135,13 @@ export class RelayService {
       return
     }
 
+    // NIP-77 messages have to be intercepted here because the validator only
+    // knows the four NIP-01 verbs and would reject them with a NOTICE
+    const negentropyMessage = parseNegentropyMessage(data)
+    if (negentropyMessage) {
+      return this.negentropyServer.handleMessage(client, negentropyMessage)
+    }
+
     try {
       const message = await this.validator.validateIncomingMessage(data)
       await this.relay.handleMessage(client, message)
@@ -138,8 +150,74 @@ export class RelayService {
     }
   }
 
+  /** Cleans up all state a disconnected client left behind */
+  handleDisconnect(client: NostrClient) {
+    this.relay?.handleDisconnect(client)
+    this.negentropyServer.handleDisconnect(client)
+  }
+
   getEventRepository() {
     return this.eventRepository
+  }
+
+  /**
+   * Returns the id and created_at of every local event matching the filter, with no limit.
+   * Used to build the negentropy storage vector for a sync job. `eventRepository.find()`
+   * cannot be used here because it caps results at its max limit and decodes whole rows.
+   */
+  async findEventIdsByFilter(filter: TSyncFilter): Promise<{ id: string; created_at: number }[]> {
+    let query = this.kysely.selectFrom('events as e').select(['e.id', 'e.created_at'])
+
+    if (filter.ids?.length) {
+      query = query.where('e.id', 'in', filter.ids)
+    }
+    if (filter.authors?.length) {
+      query = query.where('e.author', 'in', filter.authors)
+    }
+    if (filter.kinds?.length) {
+      query = query.where('e.kind', 'in', filter.kinds)
+    }
+    if (filter.since !== undefined) {
+      query = query.where('e.created_at', '>=', filter.since)
+    }
+    if (filter.until !== undefined) {
+      query = query.where('e.created_at', '<=', filter.until)
+    }
+
+    // Generic tag filters: OR within one tag name, AND across tag names
+    for (const [key, values] of Object.entries(filter)) {
+      if (!key.startsWith('#') || !Array.isArray(values) || values.length === 0) continue
+      const tagName = key[1]
+      const tags = values.map((value) => `${tagName}:${value}`)
+      query = query.where(
+        'e.id',
+        'in',
+        this.kysely.selectFrom('generic_tags as g').select('g.event_id').where('g.tag', 'in', tags)
+      )
+    }
+
+    return await query.execute()
+  }
+
+  /** Loads full events by id, for uploading them to a remote relay */
+  async getEventsByIds(ids: string[]): Promise<Event[]> {
+    if (ids.length === 0) return []
+    return await this.eventRepository.find({ ids, limit: ids.length })
+  }
+
+  /**
+   * Validates and stores an event received from a remote relay.
+   * Returns true if the event was stored.
+   */
+  async saveEvent(rawEvent: RawData): Promise<boolean> {
+    const event = await this.validator.validateEvent(rawEvent)
+    const { isDuplicate } = await this.eventRepository.upsert(event)
+    if (!isDuplicate) {
+      await this.eventRepository.insertToSearch(event)
+      this.totalEventCountCache = null
+      this.eventStatisticsCache = null
+    }
+    return !isDuplicate
   }
 
   register(plugin: NostrRelayPlugin) {
@@ -177,7 +255,7 @@ export class RelayService {
       description: 'a nostr relay for desktop',
       name: 'nostr-relay-tray',
       software: 'https://github.com/CodyTseng/nostr-relay-tray',
-      supported_nips: [1, 50],
+      supported_nips: [1, 50, 77],
       version: app.getVersion()
     }
   }
@@ -233,6 +311,8 @@ export class RelayService {
   }
 
   private async stopServer() {
+    // Every negentropy session belongs to a socket that is about to be closed
+    this.negentropyServer.clearSessions()
     if (this.server) {
       await this.server.close()
     }
@@ -258,7 +338,7 @@ export class RelayService {
       })
 
       ws.on('close', () => {
-        relay.handleDisconnect(ws)
+        this.handleDisconnect(ws)
       })
 
       ws.on('error', (error) => {

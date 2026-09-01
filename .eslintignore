@@ -2,3 +2,6 @@ node_modules
 dist
 out
 .gitignore
+
+# Vendored third-party code, kept as close to upstream as possible
+src/main/lib/negentropy.ts

@@ -2,6 +2,7 @@ import { electronAPI } from '@electron-toolkit/preload'
 import { contextBridge, ipcRenderer } from 'electron'
 import { TProxyConnectionStatus, TTheme, TTrayImageColor } from '../common/constants'
 import { TNewRule, TRuleFilter, TRuleUpdate } from '../common/rule'
+import { TSyncDirection, TSyncFilter, TSyncJob } from '../common/sync'
 import { TLog } from '../common/types'
 
 // Custom APIs for renderer
@@ -118,6 +119,20 @@ const api = {
   pow: {
     getDifficulty: () => ipcRenderer.invoke('pow:getPowDifficulty'),
     setDifficulty: (difficulty: number) => ipcRenderer.invoke('pow:setPowDifficulty', difficulty)
+  },
+  sync: {
+    onUpdate: (cb: (event: Electron.IpcRendererEvent, job: TSyncJob) => void) => {
+      ipcRenderer.on('sync:update', cb)
+    },
+    removeUpdateListener: (cb: (event: Electron.IpcRendererEvent, job: TSyncJob) => void) => {
+      ipcRenderer.removeListener('sync:update', cb)
+    },
+    start: (url: string, direction: TSyncDirection, filter: TSyncFilter) =>
+      ipcRenderer.invoke('sync:start', url, direction, filter),
+    cancel: () => ipcRenderer.invoke('sync:cancel'),
+    getCurrentJob: () => ipcRenderer.invoke('sync:getCurrentJob'),
+    listRelays: () => ipcRenderer.invoke('sync:listRelays'),
+    removeRelay: (url: string) => ipcRenderer.invoke('sync:removeRelay', url)
   }
 }
 

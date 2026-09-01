@@ -6,6 +6,7 @@ import { RULE_CONDITION_FIELD_NAME, TRuleCondition } from '../../common/rule'
 import { IDatabase } from './common'
 import { ConfigRepository } from './config.repository'
 import { RuleRepository } from './rule.repository'
+import { SyncRelayRepository } from './sync-relay.repository'
 
 export * from './common'
 
@@ -42,7 +43,8 @@ export async function initRepositories() {
 
   return {
     rule: new RuleRepository(db),
-    config: new ConfigRepository(db)
+    config: new ConfigRepository(db),
+    syncRelay: new SyncRelayRepository(db)
   }
 }
 
@@ -129,6 +131,22 @@ const migrations: Record<string, Migration> = {
             .execute()
         }
       }
+    }
+  },
+  '004-create-sync-relay-table': {
+    up: async (db: Kysely<any>) => {
+      await db.schema
+        .createTable('sync_relay')
+        .addColumn('url', 'text', (col) => col.primaryKey())
+        .addColumn('direction', 'text', (col) => col.notNull())
+        .addColumn('filter', 'text', (col) => col.notNull())
+        .addColumn('last_synced_at', 'integer')
+        .addColumn('last_uploaded', 'integer', (col) => col.notNull().defaultTo(0))
+        .addColumn('last_downloaded', 'integer', (col) => col.notNull().defaultTo(0))
+        .execute()
+    },
+    down: async (db) => {
+      await db.schema.dropTable('sync_relay').execute()
     }
   }
 }

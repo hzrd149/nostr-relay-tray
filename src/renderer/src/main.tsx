@@ -9,6 +9,7 @@ import Proxy from '@renderer/pages/proxy'
 import Rules from '@renderer/pages/rules'
 import EditRule from '@renderer/pages/rules/edit'
 import Settings from '@renderer/pages/settings'
+import Sync from '@renderer/pages/sync'
 import WotAndPow from '@renderer/pages/wotAndPow'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
@@ -22,6 +23,7 @@ export const router = createHashRouter([
       { index: true, element: <Home /> },
       { path: '/data', element: <Data /> },
       { path: '/data/delete', element: <DeleteEvents /> },
+      { path: '/sync', element: <Sync /> },
       { path: '/wotandpow', element: <WotAndPow /> },
       { path: '/rules', element: <Rules /> },
       { path: '/rules/create', element: <EditRule /> },
